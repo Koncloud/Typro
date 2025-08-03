@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Typing Speed Test with Translation</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f5f5f5; text-align: center; }
+    #test-text {
+      font-size: 1.5em;
+      margin: 20px;
+      letter-spacing: 1px;
+      position: relative;
+      display: block;
+      white-space: normal;
+      word-break: break-word;
+      max-width: 90vw;
+      margin-left: auto;
+      margin-right: auto;
+    }
+    .word-block {
+      display: inline-block;
+      margin-right: 8px;
+      text-align: center;
+      vertical-align: bottom;
+    }
+    .char { display: inline-block; transition: background 0.19s, color 0.19s; padding: 2px 1px; border-radius: 3px; }
+    .correct { color: #4caf50; background: #e8f5e9;}
+    .incorrect { color: #f44336; background: #ffebee;}
+    .pending { color: #aaa; }
+    .translation {
+      display: block;
+      font-size: 0.7em;
+      color: #888;
+      margin-top: 2px;
+    }
+    #caret {
+      position: absolute;
+      bottom: 0;
+      height: 2px;
+      background: #2196f3;
+      transition: left 0.2s cubic-bezier(.4,0,.2,1), width 0.2s cubic-bezier(.4,0,.2,1);
+      z-index: 2;
+      display: none;
+    }
+    #input { width: 60%; font-size: 1.2em; padding: 8px; opacity: 0; position: absolute; left: -9999px; }
+    #result { margin-top: 20px; font-size: 1.2em; }
+    button { padding: 10px 20px; font-size: 1em; }
+    #finish-overlay {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+    }
+    #finish-content {
+      background: #fff;
+      padding: 40px 30px;
+      border-radius: 12px;
+      box-shadow: 0 4px 24px rgba(0,0,0,0.2);
+      text-align: center;
+    }
+    #final-result {
+      margin: 20px 0;
+      font-size: 1.2em;
+    }
+    #timer {
+      font-size: 1.2em;
+      margin-bottom: 10px;
+    }
+  </style>
+  <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
+</head>
+<body>
+  <h1>Typing Speed Test</h1>
+  <div id="test-text"></div>
+  <div id="caret"></div>
+  <div id="timer" style="font-size:1.2em; margin-bottom:10px;">Time left: 0s</div>
+  <input type="text" id="input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" />
+  <div id="result"></div>
+  <button id="shuffle-btn">Shuffle</button>
+  <button id="start-btn">Start Test</button>
+
+  <label for="word-levels">Choose word levels:</label>
+  <select id="word-levels" name="word-levels" multiple>
+    <option value="0">0</option>
+    <option value="1">1</option>
+    <option value="2">2</option>
+    <option value="3">3</option>
+    <option value="4">4</option>
+    <option value="5">5</option>
+    <option value="6">6</option>
+    <option value="7">7</option>
+    <option value="8">8</option>
+  </select>
+
+  <div id="finish-overlay" style="display:none;">
+    <div id="finish-content">
+      <h2>Test Finished!</h2>
+      <div id="final-result"></div>
+      <button onclick="restartTest()">Restart</button>
+    </div>
+  </div>
+  <div id="selected-words"></div>
+
+  <script>
+    let startTime, endTime, currentText = "", currentWords, dictionary;
+
+    const testText = document.getElementById('test-text');
+    const caret = document.getElementById('caret');
+    const input = document.getElementById('input');
+    const result = document.getElementById('result');
+    const startBtn = document.getElementById('start-btn');
+    const timeLimit = 60;
+
+    let timerInterval;
+    let timeLeft;
+    let selectedWords = [];
+    let allWords = [];
+
+    function startTimer() {
+      timeLeft = timeLimit;
+      document.getElementById('timer').textContent = `Time left: ${timeLeft}s`;
+      timerInterval = setInterval(() => {
+        timeLeft--;
+        document.getElementById('timer').textContent = `Time left: ${timeLeft}s`;
+        if (timeLeft <= 0) {
+          clearInterval(timerInterval);
+          finishTest();
+        }
+      }, 1000);
+    }
+
+    function finishTest() {
+      input.disabled = true;
+      clearInterval(timerInterval);
+      // 統計已輸入字數\
+      const charsTyped = input.value.length;
+      let wordsTyped = 0;
+      for (let index = 0, charsCount = 0; index < currentWords.length; index++) {
+        if(charsCount + currentWords[index].length > charsTyped)break;
+        charsCount += currentWords[index].length;
+        wordsTyped++;
+      }
+      const wpm = Math.round(((charsTyped / 5) / ((timeLimit-timeLeft) / 60)) * 100) / 100; // 60秒
+      document.getElementById('final-result').innerHTML =
+        `Time's up!<br>Characters typed: ${charsTyped}<br>Speed: ${wpm} WPM (words per minute)`;
+      document.getElementById('finish-overlay').style.display = 'flex';
+    }
+
+    function renderText(userInput = "") {
+      // 初次渲染時建立 span，之後只更新 class
+      if (!testText.hasChildNodes()) {
+        testText.innerHTML = "";
+        currentWords = currentText.match(/\b\w+\b/g);
+        let charIndex = 0;
+        currentWords.forEach((word, wIdx) => {
+          const wordBlock = document.createElement('span');
+          wordBlock.className = 'word-block';
+          wordBlock.style.marginRight = "8px";
+          wordBlock.onclick = function() {
+            const lowerWord = word.replace(/[^a-zA-Z]/g, '').toLowerCase();
+            if (!lowerWord) return;
+            const idx = selectedWords.indexOf(lowerWord);
+            if (idx === -1) {
+              selectedWords.push(lowerWord);
+              fetch('http://localhost:5000/api/selected_word', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ word: lowerWord })
+              });
+            } else {
+              selectedWords.splice(idx, 1);
+              fetch('http://localhost:5000/api/delete_selected_word', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ word: lowerWord })
+              });
+            }
+            document.getElementById('selected-words').textContent = 'Selected: ' + selectedWords.join(', ');
+          };
+          for (let i = 0; i < word.length; i++) {
+            let span = document.createElement('span');
+            span.classList.add('char');
+            span.textContent = word[i];
+            wordBlock.appendChild(span);
+            charIndex++;
+          }
+          // 中文意思
+          const lowerWord = word.replace(/[^a-zA-Z]/g, '').toLowerCase();
+          if (lowerWord) {
+            const trans = document.createElement('span');
+            trans.className = 'translation';
+            trans.textContent = dictionary[lowerWord] || '';
+            wordBlock.appendChild(trans);
+          }
+          testText.appendChild(wordBlock);
+        });
+      }
+      // 只更新 class
+      let charIndex = 0;
+      for (let w = 0; w < testText.childNodes.length; w++) {
+        const wordBlock = testText.childNodes[w];
+        // 跳過非 word-block
+        if (!wordBlock.classList || !wordBlock.classList.contains('word-block')) continue;
+        for (let c = 0; c < wordBlock.childNodes.length; c++) {
+          const span = wordBlock.childNodes[c];
+          if (!span.classList || !span.classList.contains('char')) continue;
+          span.classList.remove('correct', 'incorrect', 'active', 'pending');
+          if (charIndex < userInput.length) {
+            if (userInput[charIndex] === span.textContent) {
+              span.classList.add('correct');
+            } else {
+              span.classList.add('incorrect');
+            }
+          } else if (charIndex === userInput.length) {
+            span.classList.add('active');
+          } else {
+            span.classList.add('pending');
+          }
+          charIndex++;
+        }
+      }
+      // caret
+      const activeSpan = testText.querySelector('.active');
+      if (activeSpan) {
+        const rect = activeSpan.getBoundingClientRect();
+        const parentRect = testText.getBoundingClientRect();
+        caret.style.left = (rect.left - parentRect.left) + "px";
+        caret.style.width = rect.width + "px";
+        caret.style.background = "#2196f3";
+        caret.style.display = "block";
+      } else {
+        caret.style.display = "none";
+      }
+    }
+
+    // 取得選中的等級（回傳陣列）
+    function getSelectedLevels() {
+      return Array.from(document.getElementById('word-levels').selectedOptions).map(opt => opt.value);
+    }
+
+    // 根據等級過濾單字
+    function filterWordsByLevel(words, levels) {
+      if (!levels.length) return words;
+      return words.filter(w => levels.includes(w.level.replace(/[^0-9]/g, '')));
+    }
+
+    // 產生字典物件（英文小寫為 key）
+    function buildDictionary(filteredWords) {
+      const dict = {};
+      filteredWords.forEach(w => {
+        dict[w.english.toLowerCase()] = w.chinese;
+      });
+      return dict;
+    }
+
+    function getShuffledSentenceFromDictionary(dict) {
+      const words = Object.keys(dict);
+      for (let i = words.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [words[i], words[j]] = [words[j], words[i]];
+      }
+      return words.slice(0,50).join(' ');
+    }
+
+    // Shuffle 按鈕：產生新排列
+    document.getElementById('shuffle-btn').onclick = () => {
+      const levels = getSelectedLevels();
+      const filtered = filterWordsByLevel(allWords, levels);
+      dictionary = buildDictionary(filtered);
+      currentText = getShuffledSentenceFromDictionary(dictionary);
+      testText.innerHTML = ""; // <--- 新增這一行
+      renderText(""); // 可選，預覽新排列
+      input.value = '';
+      input.disabled = true;
+      result.textContent = '';
+      document.getElementById('timer').textContent = `Time left: ${timeLimit}s`;
+      selectedWords = []; // 重置選中的單字
+      document.getElementById('selected-words').textContent = ''; // 清空顯示
+    };
+
+    // Start 按鈕：用現有排列開始測驗
+    startBtn.onclick = () => {
+      if (!currentText) {
+        const levels = getSelectedLevels();
+        const filtered = filterWordsByLevel(allWords, levels);
+        dictionary = buildDictionary(filtered);
+        currentText = getShuffledSentenceFromDictionary(dictionary);
+      }
+      input.value = '';
+      input.disabled = false;
+      result.textContent = '';
+      startTime = null;
+      renderText();
+      input.focus();
+      clearInterval(timerInterval);
+      startTimer();
+      selectedWords = []; // 重置選中的單字
+      document.getElementById('selected-words').textContent = ''; // 清空顯示
+    };
+
+    input.oninput = () => {
+      if (!startTime) startTime = new Date();
+      renderText(input.value);
+      // 如果用戶提前打完
+      if (input.value === currentText.replace(/\s+/g, '')) {
+        clearInterval(timerInterval);
+        finishTest();
+      }
+    };
+
+    testText.onclick = () => input.focus();
+
+    input.disabled = true;
+    // 預設載入時自動產生一組排列
+    window.onload = async () => {
+      allWords = await fetch('http://localhost:5000/api/words').then(res => res.json());
+      const levels = getSelectedLevels();
+      const filtered = filterWordsByLevel(allWords, levels);
+      dictionary = buildDictionary(filtered);
+      currentText = getShuffledSentenceFromDictionary(dictionary);
+      renderText("");
+      document.getElementById('timer').textContent = `Time left: ${timeLimit}s`;
+    };
+
+    // 監聽等級選單變動
+    $('#word-levels').on('change', function() {
+      const levels = getSelectedLevels();
+      const filtered = filterWordsByLevel(allWords, levels);
+      dictionary = buildDictionary(filtered);
+      currentText = getShuffledSentenceFromDictionary(dictionary);
+      renderText("");
+      input.value = '';
+      input.disabled = true;
+      result.textContent = '';
+      selectedWords = [];
+      document.getElementById('selected-words').textContent = '';
+    });
+
+    function restartTest() {
+      document.getElementById('finish-overlay').style.display = 'none';
+      startBtn.click();
+    }
+  </script>
+  <!-- jQuery (Select2 依賴) -->
+  <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+  <!-- Select2 JS -->
+  <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+  <script>
+    $(document).ready(function() {
+      $('#word-levels').select2({
+        placeholder: "選擇單字等級",
+        width: '200px'
+      });
+    });
+  </script>
+</body>
+</html>
